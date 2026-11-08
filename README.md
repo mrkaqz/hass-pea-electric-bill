@@ -479,6 +479,12 @@ A few things worth knowing:
   window (commonly ~10 days) — as long as long-term statistics are enabled
   for the entity (the default for energy sensors with a
   `total`/`total_increasing` state class).
+- **A meter reading that ticks down slightly is treated as noise, not a
+  reset.** Cloud-backed sensors round, so a cumulative meter can report
+  73.10 and then 73.09; that is not a reset and contributes zero usage. Only
+  a drop below 90% of the previous reading counts as a genuine meter reset,
+  after which the card resumes counting from zero — the same rule Home
+  Assistant's recorder uses for `total_increasing` sensors.
 - **Tiered rates and the service charge are monthly by definition**, but the
   Day/Week tabs apply the full tier stack and the full monthly service charge
   to a sub-month window. These tabs are only meaningful as rough indicators —

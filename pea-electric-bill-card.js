@@ -1,5 +1,5 @@
 /* PEA Electric Bill Card
- * Version: 1.2.0
+ * Version: 1.2.1
  * A Lovelace card that estimates a Provincial Electricity Authority (PEA, Thailand)
  * residential electric bill from cumulative energy sensors (e.g. exposed by a battery /
  * energy-monitoring integration), supporting both the "Normal" (tiered/bucket) tariff
@@ -393,15 +393,33 @@ function splitUsageByPeakMulti(segments, holidays) {
   );
 }
 
+// Ratio below which a drop in a cumulative meter counts as a genuine reset
+// rather than noise. Matches Home Assistant's own recorder heuristic for
+// total_increasing sensors: a reading at or above 90% of the previous one is
+// a "dip" to be ignored, anything lower is treated as a real reset.
+const METER_RESET_RATIO = 0.9;
+
+// Usage between two readings of a cumulative meter.
+//
+// Cumulative meters occasionally tick DOWN by a hair - cloud-backed sensors
+// round, so 73.10 can be followed by 73.09 - and that is noise, not a reset.
+// Treating every decrease as a reset is expensive: counting the meter's whole
+// current reading as usage for that one interval turned a real 29.41 units
+// into 102.50 (29.41 + the entire 73.09 reading) off a single 0.01 dip. Only
+// a drop past METER_RESET_RATIO is a real reset.
+function usageDelta(previousValue, currentValue) {
+  const delta = currentValue - previousValue;
+  if (delta >= 0) return delta;
+  // Genuine reset: the meter restarted, so everything it has accumulated
+  // since then was used inside this interval.
+  if (currentValue < previousValue * METER_RESET_RATIO) return currentValue;
+  // Rounding dip: no usage, and never a negative contribution.
+  return 0;
+}
+
 function totalUsage(points) {
   if (!points.length) return 0;
-  const first = points[0].value;
-  const last = points[points.length - 1].value;
-  if (last < first) {
-    // meter likely reset mid-cycle; best effort: count from zero
-    return last;
-  }
-  return last - first;
+  return usageDelta(points[0].value, points[points.length - 1].value);
 }
 
 // Splits a single cumulative-energy series into on-peak / off-peak totals by
@@ -411,8 +429,7 @@ function splitUsageByPeak(points, holidays) {
   let onPeak = 0;
   let offPeak = 0;
   for (let i = 1; i < points.length; i++) {
-    let delta = points[i].value - points[i - 1].value;
-    if (delta < 0) delta = points[i].value; // meter reset mid-cycle
+    const delta = usageDelta(points[i - 1].value, points[i].value);
     if (isOnPeak(points[i - 1].time, holidays)) {
       onPeak += delta;
     } else {
@@ -445,8 +462,7 @@ function splitSelfConsumedByPeak(pvPoints, ratePoints, holidays) {
   let onPeak = 0;
   let offPeak = 0;
   for (let i = 1; i < pvPoints.length; i++) {
-    let delta = pvPoints[i].value - pvPoints[i - 1].value;
-    if (delta < 0) delta = pvPoints[i].value; // meter reset mid-cycle
+    const delta = usageDelta(pvPoints[i - 1].value, pvPoints[i].value);
     const rate = valueAt(ratePoints, pvPoints[i - 1].time);
     const selfConsumed = delta * ((rate == null ? 100 : rate) / 100);
     if (isOnPeak(pvPoints[i - 1].time, holidays)) {
@@ -485,13 +501,12 @@ function splitSelfConsumedByExport(pvPoints, exportPoints, holidays) {
   let onPeak = 0;
   let offPeak = 0;
   for (let i = 1; i < pvPoints.length; i++) {
-    let pvDelta = pvPoints[i].value - pvPoints[i - 1].value;
-    if (pvDelta < 0) pvDelta = pvPoints[i].value; // meter reset mid-cycle
+    const pvDelta = usageDelta(pvPoints[i - 1].value, pvPoints[i].value);
 
     const exportStart = valueAt(exportPoints, pvPoints[i - 1].time);
     const exportEnd = valueAt(exportPoints, pvPoints[i].time);
-    let exportDelta = exportStart == null || exportEnd == null ? 0 : exportEnd - exportStart;
-    if (exportDelta < 0) exportDelta = 0; // meter reset mid-cycle
+    const exportDelta =
+      exportStart == null || exportEnd == null ? 0 : usageDelta(exportStart, exportEnd);
 
     // A discharging battery can push export above PV production within a
     // single interval; self-consumed can never be negative.
