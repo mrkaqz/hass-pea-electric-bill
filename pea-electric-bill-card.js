@@ -1,5 +1,5 @@
 /* PEA Electric Bill Card
- * Version: 1.2.1
+ * Version: 1.3.0
  * A Lovelace card that estimates a Provincial Electricity Authority (PEA, Thailand)
  * residential electric bill from cumulative energy sensors (e.g. exposed by a battery /
  * energy-monitoring integration), supporting both the "Normal" (tiered/bucket) tariff
@@ -120,6 +120,9 @@ const VAT_DEFAULT = 7;
 const FT_DEFAULT = 0.1623;
 // PEA "Solar Phak Prachachon" residential rooftop buy-back rate, 2569 round.
 const EXPORT_RATE_DEFAULT = 2.2;
+// Withholding tax PEA deducts from the buy-back, as a percentage of the
+// pre-VAT energy amount (ภาษีหัก ณ ที่จ่าย on a real PEA invoice).
+const EXPORT_WITHHOLDING_PCT_DEFAULT = 1;
 
 // Keyword sets used to classify calendar-sourced holiday events for TOU billing.
 // PEA bills two categories of "holiday" as on-peak rather than off-peak (see
@@ -128,6 +131,14 @@ const DEFAULT_HOLIDAY_KEYWORDS = {
   ploughing: ["พืชมงคล", "Ploughing"],
   compensatory: ["ชดเชย", "Compensatory"],
 };
+
+// PEA prints each line of an invoice to the satang and then adds those
+// rounded figures up, so rounding per component is what reproduces the
+// printed total: 70.40 energy + 4.93 VAT - 0.70 withholding = 74.63, where
+// summing the unrounded 4.928 and 0.704 would give 74.62 instead.
+function roundSatang(value) {
+  return Math.round(value * 100) / 100;
+}
 
 function tieredEnergyCharge(units, tiers) {
   let remaining = Math.max(0, units);
@@ -645,6 +656,7 @@ class PeaElectricBillCard extends HTMLElement {
       default_period: "cycle",
       entities: {},
       export_rate: EXPORT_RATE_DEFAULT,
+      export_withholding_pct: EXPORT_WITHHOLDING_PCT_DEFAULT,
       show_export: false,
       show_previous_cycle: true,
     };
@@ -702,6 +714,7 @@ class PeaElectricBillCard extends HTMLElement {
       holiday_dates: Array.isArray(config.holiday_dates) ? config.holiday_dates.filter(Boolean) : [],
       holiday_onpeak_keywords: config.holiday_onpeak_keywords || DEFAULT_HOLIDAY_KEYWORDS,
       export_rate: Number(config.export_rate ?? EXPORT_RATE_DEFAULT),
+      export_withholding_pct: Number(config.export_withholding_pct ?? EXPORT_WITHHOLDING_PCT_DEFAULT),
       show_export: Boolean(config.show_export),
       show_previous_cycle: Boolean(config.show_previous_cycle ?? true),
     };
@@ -950,16 +963,28 @@ class PeaElectricBillCard extends HTMLElement {
       };
     }
 
-    // Export (feed-in) revenue: flat-rate, not TOU-split, and NOT subject to
-    // VAT - it is income from PEA's buy-back programme, not an avoided cost,
-    // and must never be netted into "Estimated total" (which stays exactly
-    // what PEA bills you). Only shown when the user has explicitly opted in
-    // via show_export, since the buy-back only pays registered participants.
+    // Export (feed-in) revenue. Flat-rate, not TOU-split, and never netted
+    // into "Estimated total", which stays exactly what PEA bills you for the
+    // electricity you bought. Only shown when the user has explicitly opted
+    // in via show_export, since the buy-back only pays registered participants.
+    //
+    // PEA settles the buy-back as a sale BY the household, so a real invoice
+    // adds 7% VAT and then deducts 1% withholding tax - and the withholding
+    // is taken on the PRE-VAT energy amount, not on the VAT-inclusive figure.
+    // Worked from an actual 11/2569 invoice: 32 units x 2.20 = 70.40 energy,
+    // + 4.93 VAT, - 0.70 withholding = 74.63 paid out. Earlier versions paid
+    // out the bare 70.40, understating it by about 6%.
     let exportRevenue = null;
     if (cfg.show_export && exportUnits != null) {
+      const energy = roundSatang(exportUnits * cfg.export_rate);
+      const exportVat = roundSatang(energy * (vat / 100));
+      const withholding = roundSatang(energy * (cfg.export_withholding_pct / 100));
       exportRevenue = {
         units: exportUnits,
-        total: exportUnits * cfg.export_rate,
+        energy,
+        vat: exportVat,
+        withholding,
+        total: energy + exportVat - withholding,
       };
     }
     const netCost = exportRevenue != null ? total - exportRevenue.total : null;
@@ -998,10 +1023,20 @@ class PeaElectricBillCard extends HTMLElement {
         </div>`
       : "";
 
+    // The headline is what PEA actually pays out. The breakdown underneath
+    // makes that figure reconcilable against the invoice, which itemises the
+    // energy, the VAT added to it and the withholding tax deducted from it.
     const exportBlock = bill.exportRevenue
       ? `<div class="export">
-          <span>⚡ Exported to grid (${bill.exportRevenue.units.toFixed(2)} units)</span>
-          <span class="num">+${bill.exportRevenue.total.toFixed(2)} ฿</span>
+          <div class="export-row">
+            <span>⚡ Exported to grid (${bill.exportRevenue.units.toFixed(2)} units)</span>
+            <span class="num">+${bill.exportRevenue.total.toFixed(2)} ฿</span>
+          </div>
+          <div class="export-row sub">
+            <span>${bill.exportRevenue.energy.toFixed(2)} + VAT ${bill.exportRevenue.vat.toFixed(
+          2
+        )} − WHT ${bill.exportRevenue.withholding.toFixed(2)}</span>
+          </div>
         </div>`
       : "";
 
@@ -1089,13 +1124,17 @@ class PeaElectricBillCard extends HTMLElement {
           color: var(--success-color, #4caf50);
         }
         .export {
-          display: flex;
-          justify-content: space-between;
           margin-top: 8px;
           padding-top: 8px;
           border-top: 1px dashed var(--divider-color);
           font-size: 0.9em;
           color: var(--info-color, #2196f3);
+        }
+        .export-row { display: flex; justify-content: space-between; }
+        .export-row.sub {
+          font-size: 0.85em;
+          color: var(--secondary-text-color);
+          margin-top: 2px;
         }
         .net-cost {
           display: flex;
@@ -1416,12 +1455,16 @@ class PeaElectricBillCardEditor extends HTMLElement {
                 <label>Export buy-back rate (฿/unit)</label>
                 <input id="export_rate" type="number" step="0.01" value="${cfg.export_rate}" />
               </div>
-              <div class="row checkbox-row">
-                <input id="show_export" type="checkbox" ${cfg.show_export ? "checked" : ""} />
-                <label for="show_export">Show export revenue</label>
+              <div class="row">
+                <label>Withholding tax on export (%)</label>
+                <input id="export_withholding_pct" type="number" step="0.01" value="${cfg.export_withholding_pct}" />
               </div>
             </div>
-            <div class="row hint">Only enable this if you are registered in PEA's solar buy-back programme with an approved export meter - otherwise this shows income you don't actually receive.</div>`
+            <div class="row checkbox-row">
+              <input id="show_export" type="checkbox" ${cfg.show_export ? "checked" : ""} />
+              <label for="show_export">Show export revenue</label>
+            </div>
+            <div class="row hint">Only enable this if you are registered in PEA's solar buy-back programme with an approved export meter - otherwise this shows income you don't actually receive. PEA adds VAT to the buy-back and deducts withholding tax from the pre-VAT amount, so the figure shown is what they actually pay out.</div>`
           : ""
       }
       <div class="row checkbox-row">
@@ -1517,6 +1560,12 @@ class PeaElectricBillCardEditor extends HTMLElement {
     if (exportRateField) {
       exportRateField.addEventListener("change", (e) =>
         this._valueChanged(["export_rate"], Number(e.target.value))
+      );
+    }
+    const exportWhtField = $("export_withholding_pct");
+    if (exportWhtField) {
+      exportWhtField.addEventListener("change", (e) =>
+        this._valueChanged(["export_withholding_pct"], Number(e.target.value))
       );
     }
     const showExportField = $("show_export");
