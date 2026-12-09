@@ -123,7 +123,7 @@ entities:
   pv_export_total: sensor.atmoce_electricity_sold_total             # optional, preferred over the rate below
   pv_self_consumption_rate: sensor.atmoce_pv_self_consumption_rate  # optional, %, fallback
 export_rate: 2.20              # optional, ฿/unit buy-back rate - only relevant if show_export is true
-export_withholding_pct: 1      # optional, % withheld from the pre-VAT amount (0 to disable)
+export_withholding_pct: 1      # optional, % withheld from the buy-back (0 to disable)
 show_export: false   # optional, only enable if you're registered in PEA's solar buy-back programme
 ```
 
@@ -153,7 +153,7 @@ entities:
   pv_export_total: sensor.atmoce_electricity_sold_total             # optional, preferred over the rate below
   pv_self_consumption_rate: sensor.atmoce_pv_self_consumption_rate  # optional, %, fallback
 export_rate: 2.20              # optional, ฿/unit buy-back rate - only relevant if show_export is true
-export_withholding_pct: 1      # optional, % withheld from the pre-VAT amount (0 to disable)
+export_withholding_pct: 1      # optional, % withheld from the buy-back (0 to disable)
 show_export: false   # optional, only enable if you're registered in PEA's solar buy-back programme
 holiday_calendar: calendar.thailand_holidays   # optional, see "Holiday-aware TOU billing" below
 holiday_dates: []                              # optional, extra static YYYY-MM-DD off-peak dates
@@ -189,7 +189,7 @@ more detail on the non-trivial ones (Ft, holidays, solar).
 | `holiday_dates` | list of `"YYYY-MM-DD"` strings | `[]` | Optional static off-peak dates, in addition to (or instead of) `holiday_calendar`. TOU only. |
 | `holiday_onpeak_keywords` | map | `{ ploughing: [...], compensatory: [...] }` | Optional override of the keyword lists used to classify `holiday_calendar` events. TOU only. |
 | `export_rate` | number | `2.20` | PEA solar buy-back rate, baht/unit |
-| `export_withholding_pct` | number | `1` | Withholding tax PEA deducts from the buy-back, as a % of the **pre-VAT** energy amount; set `0` to disable |
+| `export_withholding_pct` | number | `1` | Withholding tax PEA deducts from the buy-back, as a % of the energy amount; set `0` to disable |
 | `show_export` | boolean | `false` | Show the export-revenue line; only turn on if you're registered in PEA's buy-back programme |
 | `show_previous_cycle` | boolean | `true` | Show the previous billing cycle comparison on the **Bill cycle** tab; see [Previous cycle comparison](#previous-cycle-comparison) |
 | `entities` | map | — | See table below |
@@ -391,7 +391,7 @@ rooftop buy-back programme**, you can also show export revenue:
 entities:
   pv_export_total: sensor.atmoce_electricity_sold_total
 export_rate: 2.20            # ฿/unit, current 2569-round buy-back rate
-export_withholding_pct: 1    # % withheld from the pre-VAT amount (0 to disable)
+export_withholding_pct: 1    # % withheld from the buy-back (0 to disable)
 show_export: true
 ```
 
@@ -399,22 +399,21 @@ Export revenue is:
 
 - **Flat-rate**, not split by on/off-peak — the buy-back rate applies to all
   exported units regardless of time of day.
-- **Subject to 7% VAT, minus 1% withholding tax.** PEA settles the buy-back
-  as a sale *by* you, so the invoice adds VAT to the energy amount and then
-  deducts withholding tax — and the withholding is taken on the **pre-VAT**
-  figure, not the VAT-inclusive one. From a real 11/2569 invoice:
+- **Not subject to VAT, but 1% withholding tax is deducted.** PEA pays the
+  buy-back without adding VAT, and deducts withholding tax
+  (ภาษีหัก ณ ที่จ่าย) from the energy amount. From a real 11/2569
+  invoice:
 
   | | ฿ |
   |---|---|
   | 32 units × 2.20 | 70.40 |
-  | VAT 7% | +4.93 |
   | Withholding tax 1% | −0.70 |
-  | **Paid out** | **74.63** |
+  | **Paid out** | **69.70** |
 
-  Each line is rounded to the satang and then summed, which is how the card
-  computes it — adding the unrounded figures would give 74.62 instead.
-  Configure the deduction with `export_withholding_pct` (default `1`); set it
-  to `0` if it doesn't apply to you.
+  The withholding is rounded to the satang before it is deducted, which is how
+  the card computes it — carrying the unrounded 0.704 through would give
+  69.696 instead. Configure the deduction with `export_withholding_pct`
+  (default `1`); set it to `0` if it doesn't apply to you.
 - Shown as its own line, separate from self-consumption savings, plus an
   optional **Net cost** row (`estimated total − export revenue`). "Estimated
   total" always stays the amount PEA actually bills you for the electricity

@@ -1,5 +1,5 @@
 /* PEA Electric Bill Card
- * Version: 1.3.0
+ * Version: 1.3.1
  * A Lovelace card that estimates a Provincial Electricity Authority (PEA, Thailand)
  * residential electric bill from cumulative energy sensors (e.g. exposed by a battery /
  * energy-monitoring integration), supporting both the "Normal" (tiered/bucket) tariff
@@ -121,7 +121,7 @@ const FT_DEFAULT = 0.1623;
 // PEA "Solar Phak Prachachon" residential rooftop buy-back rate, 2569 round.
 const EXPORT_RATE_DEFAULT = 2.2;
 // Withholding tax PEA deducts from the buy-back, as a percentage of the
-// pre-VAT energy amount (ภาษีหัก ณ ที่จ่าย on a real PEA invoice).
+// energy amount (ภาษีหัก ณ ที่จ่าย on a real PEA invoice).
 const EXPORT_WITHHOLDING_PCT_DEFAULT = 1;
 
 // Keyword sets used to classify calendar-sourced holiday events for TOU billing.
@@ -134,8 +134,8 @@ const DEFAULT_HOLIDAY_KEYWORDS = {
 
 // PEA prints each line of an invoice to the satang and then adds those
 // rounded figures up, so rounding per component is what reproduces the
-// printed total: 70.40 energy + 4.93 VAT - 0.70 withholding = 74.63, where
-// summing the unrounded 4.928 and 0.704 would give 74.62 instead.
+// printed total: 70.40 energy - 0.70 withholding = 69.70, where carrying
+// the unrounded 0.704 through would give 69.696 instead.
 function roundSatang(value) {
   return Math.round(value * 100) / 100;
 }
@@ -968,23 +968,21 @@ class PeaElectricBillCard extends HTMLElement {
     // electricity you bought. Only shown when the user has explicitly opted
     // in via show_export, since the buy-back only pays registered participants.
     //
-    // PEA settles the buy-back as a sale BY the household, so a real invoice
-    // adds 7% VAT and then deducts 1% withholding tax - and the withholding
-    // is taken on the PRE-VAT energy amount, not on the VAT-inclusive figure.
-    // Worked from an actual 11/2569 invoice: 32 units x 2.20 = 70.40 energy,
-    // + 4.93 VAT, - 0.70 withholding = 74.63 paid out. Earlier versions paid
-    // out the bare 70.40, understating it by about 6%.
+    // PEA does NOT charge VAT on the buy-back - it only deducts withholding
+    // tax from the energy amount. Worked from the corrected 11/2569 invoice
+    // (010012678450, which cancels and replaces 010012678312): 32 units x
+    // 2.20 = 70.40 energy, - 0.70 withholding = 69.70 paid out, and the
+    // invoice's own deduction line reads exactly -69.70. v1.3.0 wrongly added
+    // 7% VAT on top of this, overstating the payout by about 7%.
     let exportRevenue = null;
     if (cfg.show_export && exportUnits != null) {
       const energy = roundSatang(exportUnits * cfg.export_rate);
-      const exportVat = roundSatang(energy * (vat / 100));
       const withholding = roundSatang(energy * (cfg.export_withholding_pct / 100));
       exportRevenue = {
         units: exportUnits,
         energy,
-        vat: exportVat,
         withholding,
-        total: energy + exportVat - withholding,
+        total: energy - withholding,
       };
     }
     const netCost = exportRevenue != null ? total - exportRevenue.total : null;
@@ -1025,7 +1023,7 @@ class PeaElectricBillCard extends HTMLElement {
 
     // The headline is what PEA actually pays out. The breakdown underneath
     // makes that figure reconcilable against the invoice, which itemises the
-    // energy, the VAT added to it and the withholding tax deducted from it.
+    // energy amount and the withholding tax deducted from it.
     const exportBlock = bill.exportRevenue
       ? `<div class="export">
           <div class="export-row">
@@ -1033,7 +1031,7 @@ class PeaElectricBillCard extends HTMLElement {
             <span class="num">+${bill.exportRevenue.total.toFixed(2)} ฿</span>
           </div>
           <div class="export-row sub">
-            <span>${bill.exportRevenue.energy.toFixed(2)} + VAT ${bill.exportRevenue.vat.toFixed(
+            <span>${bill.exportRevenue.energy.toFixed(
           2
         )} − WHT ${bill.exportRevenue.withholding.toFixed(2)}</span>
           </div>
@@ -1464,7 +1462,7 @@ class PeaElectricBillCardEditor extends HTMLElement {
               <input id="show_export" type="checkbox" ${cfg.show_export ? "checked" : ""} />
               <label for="show_export">Show export revenue</label>
             </div>
-            <div class="row hint">Only enable this if you are registered in PEA's solar buy-back programme with an approved export meter - otherwise this shows income you don't actually receive. PEA adds VAT to the buy-back and deducts withholding tax from the pre-VAT amount, so the figure shown is what they actually pay out.</div>`
+            <div class="row hint">Only enable this if you are registered in PEA's solar buy-back programme with an approved export meter - otherwise this shows income you don't actually receive. PEA does not charge VAT on the buy-back, but it does deduct withholding tax from it, so the figure shown is what they actually pay out.</div>`
           : ""
       }
       <div class="row checkbox-row">
